@@ -1,10 +1,10 @@
+
 name: LuckyBets Build & Deploy
 
 on:
   push:
     branches:
       - main
-
   workflow_dispatch:
 
 permissions:
@@ -17,15 +17,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-android-web:
-    name: Build Android APK and Web
-    runs-on: ubuntu-latest
+  build:
+    name: Build Android, Web and iOS
+    runs-on: macos-latest
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Java JDK
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: zulu
@@ -41,20 +41,31 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      # ANDROID
       - name: Build Android APK
         run: flutter build apk --release
 
-      - name: Build Web for GitHub Pages
+      # WEB
+      - name: Build Flutter Web
         run: flutter build web --release
 
-      - name: Setup GitHub Pages
-        uses: actions/configure-pages@v4
+      # iOS
+      - name: Build unsigned iOS application
+        run: flutter build ios --release --no-codesign
 
-      - name: Upload Web artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: build/web
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -r LuckyBets-unsigned.ipa Payload
 
+      # Put IPA on the website
+      - name: Copy IPA into website downloads
+        run: |
+          mkdir -p build/web/downloads
+          cp LuckyBets-unsigned.ipa build/web/downloads/
+
+      # Save APK
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
@@ -63,39 +74,24 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  build-ios:
-    name: Build iOS IPA
-    runs-on: macos-latest
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.24.0'
-          channel: stable
-          cache: true
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      # Build iOS IPA (using --no-codesign if you are just testing compilation without Apple Developer account provisioning profiles yet)
-      - name: Build iOS IPA
-        run: flutter build ipa --release --no-codesign
-
-      - name: Upload iOS IPA Artifact
+      # Save IPA
+      - name: Upload iOS IPA
         uses: actions/upload-artifact@v4
         with:
           name: LuckyBets-iOS-IPA
-          path: build/ios/iphoneos/Runner.ipa
-          if-no-files-found: warn
+          path: LuckyBets-unsigned.ipa
+          if-no-files-found: error
           retention-days: 30
 
+      # Publish website AND IPA
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+
   deploy:
-    name: Deploy GitHub Pages
-    needs: [build-android-web, build-ios]
+    name: Deploy LuckyBets
+    needs: build
     runs-on: ubuntu-latest
 
     environment:
@@ -103,6 +99,6 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
 
     steps:
-      - name: Deploy to GitHub Pages
+      - name: Deploy GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
